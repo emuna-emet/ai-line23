@@ -24,3 +24,11 @@ services:
         value: "20000"
       - key: PUBLIC_BASE_URL
         sync: false
+      - key: AI_SYSTEM_INSTRUCTION
+        sync: false
+      - key: FILE_SEARCH_STORE
+        sync: false
+      - key: BLOCKED_TOPICS
+        sync: false
+      - key: ALLOWED_PHONES
+        sync: false

@@ -31,7 +31,9 @@ async function run(){
   if(u.responseStatus!=='OK')throw new Error('UpdateExtension failed: '+JSON.stringify(u));
   console.log('Extension configured');
   for(const file of ['M0000.wav','M1000.wav']){
-    const r=await uploadFile('ivr2:'+extNumber+'/'+file,path.join(__dirname,file));
+    const local=path.join(__dirname,file);
+    if(!fs.existsSync(local)){console.log(file+' not found, skipped');continue;}
+    const r=await uploadFile('ivr2:'+extNumber+'/'+file,local);
     if(r.responseStatus!=='OK')throw new Error('Upload failed for '+file+': '+JSON.stringify(r));
     console.log(file+' uploaded');
   }

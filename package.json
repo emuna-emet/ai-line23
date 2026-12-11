@@ -4,12 +4,17 @@
   "description": "קו טלפון אישי מבוסס ימות המשיח ו-Google Gemini Audio בעיבוד ישיר ומהיר",
   "type": "module",
   "main": "server.js",
-  "scripts": {"start": "node server.js"},
-  "engines": {"node": ">=18"},
+  "scripts": {
+    "start": "node server.js",
+    "upload-books": "node scripts/upload_books.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
   "dependencies": {
     "express": "^5.2.1",
     "yemot-router2": "^6.2.3",
-    "@google/generative-ai": "^0.24.1",
-    "yemot-api": "^3.2.0"
+    "yemot-api": "^3.2.0",
+    "@google/genai": "^3.9.0"
   }
 }
