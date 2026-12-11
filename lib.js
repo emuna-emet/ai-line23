@@ -10,7 +10,8 @@ export function sanitize(s) {
     .replace(new RegExp(`([${HEB}])["״“”']+([${HEB}])`, 'g'), '$1$2')
     .replace(new RegExp(`([${HEB}])['׳’](?=\\s|$|[.,:;!?])`, 'g'), '$1')
     .replace(/[\\*#_~\[\]()<>"“”‘’'׳״]/g, ' ')
-    .replace(/[-–—]/g, ' ')
+    .replace(/[-–—&|]/g, ' ')
+    .replace(/\.+/g, ',')
     .replace(/\s+/g, ' ')
     .trim();
 }

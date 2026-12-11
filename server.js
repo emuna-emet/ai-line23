@@ -120,7 +120,7 @@ async function callHandler(call) {
   } finally { activeCalls.delete(id); }
 }
 
-const router = YemotRouter({ printLog: true, defaults: { removeInvalidChars: true }, uncaughtErrorHandler: e => console.error(e) });
+const router = YemotRouter({ printLog: true, defaults: { removeInvalidChars: true, id_list_message: { removeInvalidChars: true } }, uncaughtErrorHandler: e => console.error(e) });
 router.all('/yemot', callHandler);
 app.use('/', router);
 
