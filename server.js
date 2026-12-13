@@ -27,7 +27,10 @@ const NOT_ALLOWED_REPLY = env('NOT_ALLOWED_REPLY') || 'קו זה פתוח למש
 const clients = apiKeys.map(k => new GoogleGenAI({ apiKey: k }));
 const cooldowns = new Map(), conversations = [], activeCalls = new Map();
 
-const FILTER = 'כלל סינון תוכן מחייב: אין לספק, לעודד או לפרט תוכן שאינו תואם ערכי צניעות וחינוך. יש להימנע מתוכן מיני או אירוטי, אלימות גרפית, סמים, הימורים ופגיעה עצמית. אם הנושא האסור מרכזי, החזר בדיוק: "היי עצור הקו מסונן ולא ניתן לדבר איתו על תוכן שאינו מתאים לערכי הצניעות והחינוך"';
+// כלל הסינון. אפשר להחליף אותו במשתנה FILTER_INSTRUCTION ב-Render.
+const FILTER = env('FILTER_INSTRUCTION') || 'כלל סינון: אל תספק תוכן מיני או לא צנוע במפורש, אלימות גרפית, הדרכה לשימוש בסמים, הימורים או פגיעה עצמית. רק במקרה כזה החזר בדיוק: "' + BLOCKED_REPLY + '". שאלות בתורה, בהלכה ובמחשבה מותרות תמיד, בכל נושא, וכך גם שאלות כלליות רגילות. בכל ספק, ענה על השאלה.';
+// תשובת סירוב לא נשמרת בהיסטוריה, כדי שסירוב אחד לא ישפיע על השאלות הבאות.
+const isRefusal = reply => reply.includes(sanitize(BLOCKED_REPLY)) || reply.includes('הקו מסונן');
 const INSTRUCTION = [FILTER, env('AI_SYSTEM_INSTRUCTION')].filter(Boolean).join('\n\n');
 const SPOKEN = 'התשובה מיועדת להקראה קולית: קצרה, טבעית, ברורה וללא Markdown.';
 
@@ -112,7 +115,7 @@ async function callHandler(call) {
       try { const x = await processAudio(buf, history); reply = x.reply; transcript = x.transcript; }
       catch (e) { console.error(e); reply = e.status === 408 ? 'מצטערים לקח יותר מדי זמן לענות נסה שוב' : e.status === 429 ? 'מצטערים אני עמוס כרגע נסה שוב עוד מעט' : 'מצטער הייתה תקלה בעיבוד השאלה אפשר לנסות שוב'; }
       reply = sanitize(reply) || 'מצטער לא הצלחתי לנסח תשובה נסה שוב';
-      history.push({ user: transcript, reply });
+      if (!isRefusal(reply)) history.push({ user: transcript, reply });
       conversations.push({ time: new Date().toISOString(), phone, callId: id, user: transcript, gemini: reply });
       if (conversations.length > 1000) conversations.shift();
       await call.id_list_message([{ type: 'text', data: reply }], { prependToNextAction: true });
