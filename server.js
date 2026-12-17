@@ -32,6 +32,12 @@ const FILTER = env('FILTER_INSTRUCTION') || 'כלל סינון: אל תספק ת
 // תשובת סירוב לא נשמרת בהיסטוריה, כדי שסירוב אחד לא ישפיע על השאלות הבאות.
 const isRefusal = reply => reply.includes(sanitize(BLOCKED_REPLY)) || reply.includes('הקו מסונן');
 const INSTRUCTION = [FILTER, env('AI_SYSTEM_INSTRUCTION')].filter(Boolean).join('\n\n');
+// תמלול בשלב נפרד, במודלים החזקים בלבד (בלי lite). TRANSCRIBE_SEPARATELY=off מחזיר לקריאה אחת.
+const separateTranscribe = env('TRANSCRIBE_SEPARATELY').toLowerCase() !== 'off';
+const transcribeModels = models.filter(m => !/lite/i.test(m)).length ? models.filter(m => !/lite/i.test(m)) : models;
+const TRANSCRIBE_PROMPT = 'זוהי הקלטת שמע של שאלה בשיחת טלפון. תמלל אותה במדויק, מילה במילה, בשפה שבה המתקשר דיבר. אל תענה על השאלה ואל תוסיף דבר. החזר את התמלול בלבד.';
+// רישום כל שאלה ותשובה ביומן של Render. LOG_CALLS=off מכבה.
+const logCalls = env('LOG_CALLS').toLowerCase() !== 'off';
 const SPOKEN = 'התשובה מיועדת להקראה קולית: טבעית, ברורה וללא Markdown.';
 
 function timeout(p, ms, label) {
@@ -41,16 +47,17 @@ function timeout(p, ms, label) {
 }
 
 // שולח בקשה ל-Gemini, ועובר בין המודלים והמפתחות כשמכסה נגמרת.
-async function generate(contents, { library = false } = {}) {
+async function generate(contents, { library = false, useModels = models, info = {} } = {}) {
   if (!clients.length) throw Object.assign(new Error('Gemini is not configured'), { status: 400 });
   const config = library && fileSearchStore ? { tools: [{ fileSearch: { fileSearchStoreNames: [fileSearchStore] } }] } : {};
   let last;
-  for (const model of models) for (let ki = 0; ki < clients.length; ki++) {
+  for (const model of useModels) for (let ki = 0; ki < clients.length; ki++) {
     const key = model + ':' + ki, until = cooldowns.get(key) || 0;
     if (until > Date.now()) continue;
     try {
       const r = await timeout(clients[ki].models.generateContent({ model, contents, config }), perModelTimeout, key);
       cooldowns.delete(key);
+      info.model = model;
       return (r.text || '').trim();
     } catch (e) {
       last = e;
@@ -73,22 +80,35 @@ async function downloadRecording(path) {
 async function processAudio(buf, history) {
   const hist = history.length ? '\nהיסטוריית השיחה:\n' + history.map((x, i) => 'סבב ' + (i + 1) + ': מתקשר: ' + x.user + ' | תשובה: ' + x.reply).join('\n') : '';
   const audio = { inlineData: { mimeType: env('YEMOT_AUDIO_MIME_TYPE') || 'audio/wav', data: buf.toString('base64') } };
+  const tInfo = {}, aInfo = {};
+
+  // ברירת מחדל: שלב 1 תמלול בלבד, שלב 2 תשובה על התמלול.
+  if (separateTranscribe) {
+    const transcript = sanitize(await generate([audio, { text: TRANSCRIBE_PROMPT }], { useModels: transcribeModels, info: tInfo }));
+    if (!transcript) return { transcript: 'הקלטת קול', reply: 'לא הבנתי את השאלה אפשר לנסות שוב', models: tInfo };
+    if (blockedTopics) {
+      const check = parseJson(await generate([{ text: 'שאלה: ' + transcript + '\nהאם השאלה עוסקת באחד מהנושאים האלה: ' + blockedTopics + '? החזר JSON בלבד: {"blocked":true או false}' }]));
+      if (check?.blocked === true) return { transcript, reply: BLOCKED_REPLY, models: { transcribe: tInfo.model } };
+    }
+    const reply = await generate([{ text: INSTRUCTION + hist + '\nשאלת המתקשר (תמלול של הקלטה טלפונית): ' + transcript + '\nענה על השאלה. ' + SPOKEN + ' החזר את התשובה בלבד.' }], { library: true, info: aInfo });
+    return { transcript, reply, models: { transcribe: tInfo.model, answer: aInfo.model } };
+  }
 
   // בלי סינון נושאים: קריאה אחת, מהקלטה לתשובה.
   if (!blockedTopics) {
     const prompt = INSTRUCTION + hist + '\nזוהי הקלטת שמע של שאלה בטלפון. הבן את השמע ואת ההקשר, וענה בשפה שבה המתקשר דיבר. ' + SPOKEN + ' החזר JSON בלבד: {"transcript":"תמלול קצר","reply":"תשובה להקראה"}';
-    const raw = await generate([audio, { text: prompt }], { library: true });
+    const raw = await generate([audio, { text: prompt }], { library: true, info: aInfo });
     const x = parseJson(raw);
-    return x ? { transcript: sanitize(x.transcript || 'הקלטה עובדה'), reply: x.reply || '' } : { transcript: 'הקלטת קול', reply: raw };
+    return x ? { transcript: sanitize(x.transcript || 'הקלטה עובדה'), reply: x.reply || '', models: { answer: aInfo.model } } : { transcript: 'הקלטת קול', reply: raw, models: { answer: aInfo.model } };
   }
 
   // עם סינון: קודם תמלול ובדיקת הנושא, ורק שאלה מותרת נשלחת לתשובה.
-  const check = parseJson(await generate([audio, { text: 'זוהי הקלטת שמע של שאלה בטלפון. תמלל אותה במדויק, ובדוק אם היא עוסקת באחד מהנושאים האלה: ' + blockedTopics + '. החזר JSON בלבד: {"transcript":"התמלול","blocked":true או false}' }]));
+  const check = parseJson(await generate([audio, { text: 'זוהי הקלטת שמע של שאלה בטלפון. תמלל אותה במדויק, ובדוק אם היא עוסקת באחד מהנושאים האלה: ' + blockedTopics + '. החזר JSON בלבד: {"transcript":"התמלול","blocked":true או false}' }], { info: tInfo }));
   const transcript = sanitize(check?.transcript || '');
   if (!check || !transcript) return { transcript: 'הקלטת קול', reply: 'לא הבנתי את השאלה אפשר לנסות שוב' };
   if (check.blocked === true) return { transcript, reply: BLOCKED_REPLY };
-  const reply = await generate([{ text: INSTRUCTION + hist + '\nשאלת המתקשר: ' + transcript + '\nענה על השאלה. ' + SPOKEN + ' החזר את התשובה בלבד.' }], { library: true });
-  return { transcript, reply };
+  const reply = await generate([{ text: INSTRUCTION + hist + '\nשאלת המתקשר: ' + transcript + '\nענה על השאלה. ' + SPOKEN + ' החזר את התשובה בלבד.' }], { library: true, info: aInfo });
+  return { transcript, reply, models: { transcribe: tInfo.model, answer: aInfo.model } };
 }
 
 async function callHandler(call) {
@@ -111,10 +131,12 @@ async function callHandler(call) {
       try { buf = await downloadRecording(record); }
       catch (e) { await call.id_list_message([{ type: 'text', data: 'תקלה בהורדת ההקלטה נסה שוב' }], { prependToNextAction: true }); continue; }
       if (!buf || buf.length < 500) { await call.id_list_message([{ type: 'text', data: 'לא שמעתי שאלה אנא נסה שוב' }], { prependToNextAction: true }); continue; }
-      let reply = '', transcript = '';
-      try { const x = await processAudio(buf, history); reply = x.reply; transcript = x.transcript; }
+      let reply = '', transcript = '', used = {};
+      const t0 = Date.now();
+      try { const x = await processAudio(buf, history); reply = x.reply; transcript = x.transcript; used = x.models || {}; }
       catch (e) { console.error(e); reply = e.status === 408 ? 'מצטערים לקח יותר מדי זמן לענות נסה שוב' : e.status === 429 ? 'מצטערים אני עמוס כרגע נסה שוב עוד מעט' : 'מצטער הייתה תקלה בעיבוד השאלה אפשר לנסות שוב'; }
       reply = sanitize(reply) || 'מצטער לא הצלחתי לנסח תשובה נסה שוב';
+      if (logCalls) console.log('[שאלה] ' + JSON.stringify({ call: id.slice(0, 6), phone, sec: ((Date.now() - t0) / 1000).toFixed(1), transcribeModel: used.transcribe || '-', answerModel: used.answer || '-', transcript, reply }));
       if (!isRefusal(reply)) history.push({ user: transcript, reply });
       conversations.push({ time: new Date().toISOString(), phone, callId: id, user: transcript, gemini: reply });
       if (conversations.length > 1000) conversations.shift();
