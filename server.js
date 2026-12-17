@@ -32,7 +32,7 @@ const FILTER = env('FILTER_INSTRUCTION') || 'כלל סינון: אל תספק ת
 // תשובת סירוב לא נשמרת בהיסטוריה, כדי שסירוב אחד לא ישפיע על השאלות הבאות.
 const isRefusal = reply => reply.includes(sanitize(BLOCKED_REPLY)) || reply.includes('הקו מסונן');
 const INSTRUCTION = [FILTER, env('AI_SYSTEM_INSTRUCTION')].filter(Boolean).join('\n\n');
-const SPOKEN = 'התשובה מיועדת להקראה קולית: קצרה, טבעית, ברורה וללא Markdown.';
+const SPOKEN = 'התשובה מיועדת להקראה קולית: טבעית, ברורה וללא Markdown.';
 
 function timeout(p, ms, label) {
   let id;
