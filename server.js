@@ -118,7 +118,13 @@ async function callHandler(call) {
       if (!isRefusal(reply)) history.push({ user: transcript, reply });
       conversations.push({ time: new Date().toISOString(), phone, callId: id, user: transcript, gemini: reply });
       if (conversations.length > 1000) conversations.shift();
+      // התשובה מושמעת, ואחריה אפשר להקיש 4 כדי לשמוע אותה שוב מילה במילה.
       await call.id_list_message([{ type: 'text', data: reply }], { prependToNextAction: true });
+      while (true) {
+        const key = await call.read([{ type: 'text', data: 'לחזרה על התשובה הקש ארבע' }], 'tap', { max_digits: 1, min_digits: 1, sec_wait: 2, allow_empty: true, empty_val: 'None', digits_allowed: ['4'] });
+        if (String(key) !== '4') break;
+        await call.id_list_message([{ type: 'text', data: reply }], { prependToNextAction: true });
+      }
     }
   } finally { activeCalls.delete(id); }
 }
